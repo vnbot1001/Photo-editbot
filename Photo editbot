@@ -1,0 +1,107 @@
+import asyncio
+import json
+from telegram import Update
+from telegram.ext import Application, MessageHandler, filters, ContextTypes
+
+# Replace with your BOT TOKEN and admin ID
+BOT_TOKEN = "8326477827:AAF1EvNHbXgONhToSOYS8KqyAHAZUo1I1nM"
+ADMIN_ID = 2066876923
+
+user_photo_requests = {}
+
+# Load users from file
+def load_users():
+    try:
+        with open("users.json", "r") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return []
+
+# Save users to file
+def save_users(users):
+    with open("users.json", "w") as f:
+        json.dump(users, f)
+
+# Step 1: Handle user photo and register user
+async def handle_user_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+
+    # Save new users to JSON
+    users = load_users()
+    if user_id not in users:
+        users.append(user_id)
+        save_users(users)
+
+    photo = update.message.photo[-1]
+    photo_id = photo.file_id
+    user_photo_requests[photo_id] = user_id
+
+    await context.bot.send_photo(
+        chat_id=ADMIN_ID,
+        photo=photo_id,
+        caption=f"📤 Edit this photo and reply.\nPhoto ID: `{photo_id}`",
+        parse_mode="Markdown"
+    )
+
+    await update.message.reply_text("✅ आपकी फोटो एडमिन को भेज दी गई है।")
+
+# Step 2: Admin sends edited photo back
+async def handle_admin_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message.from_user.id != ADMIN_ID:
+        return
+
+    if update.message.photo and update.message.reply_to_message:
+        caption = update.message.reply_to_message.caption
+        if caption and "Photo ID:" in caption:
+            original_photo_id = caption.split("Photo ID:")[1].strip().replace("`", "")
+            user_id = user_photo_requests.get(original_photo_id)
+            if user_id:
+                await context.bot.send_photo(
+                    chat_id=user_id,
+                    photo=update.message.photo[-1].file_id,
+                    caption="🎨 ये आपकी एडिट की हुई फोटो है।"
+                )
+                await update.message.reply_text("✅ एडिटेड फोटो यूज़र को भेज दी गई है।")
+            else:
+                await update.message.reply_text("❌ यूज़र ID नहीं मिली।")
+        else:
+            await update.message.reply_text("❌ caption में Photo ID नहीं मिली।")
+
+# Step 3: Admin broadcast message to all users
+async def handle_admin_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message.from_user.id != ADMIN_ID:
+        return
+
+    text = update.message.text
+    if text.startswith("/broadcast "):
+        message = text.replace("/broadcast ", "")
+        users = load_users()
+        for user_id in users:
+            try:
+                await context.bot.send_message(chat_id=user_id, text=message)
+            except Exception as e:
+                print(f"❌ Couldn't send to {user_id}: {e}")
+        await update.message.reply_text("✅ Broadcast भेज दी गई है।")
+
+# Run the bot
+def run_bot():
+    app = Application.builder().token(BOT_TOKEN).build()
+
+    app.add_handler(MessageHandler(filters.PHOTO & ~filters.User(user_id=ADMIN_ID), handle_user_photo))
+    app.add_handler(MessageHandler(filters.PHOTO & filters.User(user_id=ADMIN_ID), handle_admin_photo))
+    app.add_handler(MessageHandler(filters.TEXT & filters.User(user_id=ADMIN_ID), handle_admin_broadcast))
+
+    print("🤖 Bot is running...")
+    app.run_polling()
+
+# Safe run for Windows/VS Code
+if __name__ == "__main__":
+    try:
+        asyncio.run(run_bot())
+    except RuntimeError as e:
+        if str(e).startswith("This event loop is already running"):
+            loop = asyncio.get_event_loop()
+            loop.create_task(run_bot())
+            loop.run_forever()
+        else:
+            raise
